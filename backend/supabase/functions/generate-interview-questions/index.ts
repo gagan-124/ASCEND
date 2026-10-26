@@ -446,13 +446,45 @@ Requirements:
 
     if (generatedQuestions.length === 0) {
       console.error("[EDGE_FUNCTION] All candidate models failed. Last error:", lastAiError);
+
+      let userFacingMessage = "AI interviewer service is currently experiencing high demand. Please click 'Retry Initialization' to reconnect.";
+      let errorCode = "AI_GENERATION_FAILED";
+      let httpStatus = 503;
+
+      if (
+        lastAiError.includes("Signal timed out") ||
+        lastAiError.includes("deadline exceeded") ||
+        lastAiError.includes("timed out")
+      ) {
+        userFacingMessage = "AI interviewer question generation timed out. Please click 'Retry Initialization' to reconnect.";
+        errorCode = "AI_GENERATION_TIMEOUT";
+        httpStatus = 504;
+      } else if (
+        lastAiError.includes("authentication error") ||
+        lastAiError.includes("API key not valid") ||
+        lastStatusCode === 401 ||
+        lastStatusCode === 403
+      ) {
+        userFacingMessage = "AI service authentication error. Please verify API configuration.";
+        errorCode = "AI_AUTH_ERROR";
+        httpStatus = 502;
+      } else if (lastAiError.includes("rate limit") || lastStatusCode === 429) {
+        userFacingMessage = "The AI interviewer service is currently experiencing high demand. Please click 'Retry Initialization' to reconnect.";
+        errorCode = "AI_RATE_LIMITED";
+        httpStatus = 429;
+      } else if (lastAiError.includes("format or parameters") || lastStatusCode === 400) {
+        userFacingMessage = "Invalid question generation request parameters.";
+        errorCode = "BAD_REQUEST";
+        httpStatus = 400;
+      }
+
       return new Response(
         JSON.stringify({
-          error: "AI_GENERATION_FAILED",
-          message: "AI interviewer service is currently experiencing high demand. Please click 'Retry Initialization' to reconnect.",
+          error: errorCode,
+          message: userFacingMessage,
           details: lastAiError,
         }),
-        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        { status: httpStatus, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 

@@ -19,6 +19,7 @@ export interface InterviewInitOverlayProps {
   error?: string | null;
   onRetry?: () => void;
   onCancel?: () => void;
+  isRetrying?: boolean;
 }
 
 const STEPS: InitStep[] = [
@@ -55,6 +56,7 @@ export const InterviewInitOverlay: React.FC<InterviewInitOverlayProps> = ({
   error,
   onRetry,
   onCancel,
+  isRetrying = false,
 }) => {
   const activeStep = step || currentStep || 'environment';
   const currentStepIndex = STEPS.findIndex((s) => s.id === activeStep);
@@ -98,17 +100,19 @@ export const InterviewInitOverlay: React.FC<InterviewInitOverlayProps> = ({
                 <button
                   type="button"
                   onClick={onRetry}
-                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-mono text-[11px] font-bold uppercase tracking-wider transition-colors shadow-sm cursor-pointer flex items-center gap-1.5"
+                  disabled={isRetrying}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white font-mono text-[11px] font-bold uppercase tracking-wider transition-colors shadow-sm cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Retry Initialization</span>
+                  <RefreshCw className={cn("w-3 h-3", isRetrying && "animate-spin")} />
+                  <span>{isRetrying ? 'Reconnecting...' : 'Retry Initialization'}</span>
                 </button>
               )}
               {onCancel && (
                 <button
                   type="button"
                   onClick={onCancel}
-                  className="px-3 py-1.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/10 text-rose-300 font-mono text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                  disabled={isRetrying}
+                  className="px-3 py-1.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/10 disabled:opacity-50 text-rose-300 font-mono text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   <LogOut className="w-3 h-3" />
                   <span>Cancel</span>

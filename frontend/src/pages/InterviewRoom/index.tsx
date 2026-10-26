@@ -83,6 +83,8 @@ export function InterviewRoomPage() {
   const hasRecoveredRef = useRef(false);
   const isTerminatedRef = useRef(false);
   const pendingInterviewIdRef = useRef<string | null>(null);
+  const isInitializingRef = useRef(false);
+  const [isRetrying, setIsRetrying] = useState(false);
 
   useEffect(() => {
     isMicMutedRef.current = isMicMuted;
@@ -147,6 +149,7 @@ export function InterviewRoomPage() {
       setCandidateLiveAnswer(latestTranscript);
     },
   });
+
 
   // Candidate Mic VAD indicator: candidate is speaking when candidate mic level > 8
   const isCandidateSpeaking = candidateAudioLevel > 8 && !isMicMuted;
@@ -472,6 +475,11 @@ export function InterviewRoomPage() {
 
   // Pre-Flight Completion Handler: Enforce mandatory browser fullscreen capability & gesture
   const handleDeviceCheckComplete = async () => {
+    // Guard against concurrent invocations (e.g. rapid double-clicking of Retry)
+    if (isInitializingRef.current) return;
+    isInitializingRef.current = true;
+    setIsRetrying(true);
+
     setInitError(null);
     setInitStep('environment');
 
@@ -479,6 +487,8 @@ export function InterviewRoomPage() {
     const isFullscreenSupported = typeof document !== 'undefined' && Boolean(document.fullscreenEnabled && document.documentElement.requestFullscreen);
     if (!isFullscreenSupported) {
       setInitError('ASCEND Proctoring Policy requires a desktop browser supporting full-screen mode. Your current browser or device environment does not support full-screen proctoring.');
+      isInitializingRef.current = false;
+      setIsRetrying(false);
       return;
     }
 
@@ -490,6 +500,8 @@ export function InterviewRoomPage() {
     } catch (fsErr) {
       console.error('[Proctoring] Fullscreen request rejected or denied:', fsErr);
       setInitError('Full-screen mode is required to begin your proctored interview. Please grant full-screen permissions and try again.');
+      isInitializingRef.current = false;
+      setIsRetrying(false);
       return;
     }
 
@@ -531,10 +543,15 @@ export function InterviewRoomPage() {
       const message = err instanceof Error ? err.message : 'Failed to generate interview questions';
       setInitError(message);
       setInitStep('session');
+    } finally {
+      isInitializingRef.current = false;
+      setIsRetrying(false);
     }
   };
 
   const handleDeviceCheckCancel = () => {
+    isInitializingRef.current = false;
+    setIsRetrying(false);
     pendingInterviewIdRef.current = null;
     setInitError(null);
     setInitStep(null);
@@ -714,6 +731,7 @@ export function InterviewRoomPage() {
             step={initStep}
             roleTitle={setupConfig.selectedRoleTitle || 'Mock Interview'}
             error={initError}
+            isRetrying={isRetrying}
             onRetry={handleDeviceCheckComplete}
             onCancel={handleDeviceCheckCancel}
           />

@@ -26,7 +26,9 @@ export const CandidateCamera: React.FC<CandidateCameraProps> = ({
     const videoElement = activeVideoRef.current;
     if (videoElement) {
       if (stream && !isCameraOff) {
-        videoElement.srcObject = stream;
+        if (videoElement.srcObject !== stream) {
+          videoElement.srcObject = stream;
+        }
         videoElement.play().catch(() => {});
       } else {
         videoElement.srcObject = null;
@@ -52,7 +54,7 @@ export const CandidateCamera: React.FC<CandidateCameraProps> = ({
           autoPlay
           playsInline
           muted
-          className="w-full h-full object-contain object-center transform -scale-x-100"
+          className="w-full h-full object-cover object-[center_70%] transform -scale-x-100"
         />
       ) : (
         <div className="flex flex-col items-center justify-center p-4 text-center text-xs text-white/50 space-y-2">

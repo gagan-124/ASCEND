@@ -18,7 +18,7 @@ export interface UserMediaState {
  * Guarantees that any stream acquired across hooks can be forcibly stopped
  * on terminal events (navigation back, cancel, unmount, or session termination).
  */
-const activeInterviewStreams = new Set<MediaStream>();
+export const activeInterviewStreams = new Set<MediaStream>();
 
 export function stopAllInterviewMediaStreams(): void {
   activeInterviewStreams.forEach((mediaStream) => {
@@ -37,6 +37,94 @@ export function stopAllInterviewMediaStreams(): void {
     }
   });
   activeInterviewStreams.clear();
+}
+
+/**
+ * Standard bounded timeout for hardware getUserMedia acquisition.
+ * 10000ms accommodates user permission prompts and hardware cold starts
+ * while preventing infinite pending states.
+ */
+export const DEFAULT_MEDIA_TIMEOUT_MS = 10000;
+
+/**
+ * Formats a media error into a safe, candidate-actionable message.
+ * Strictly prevents leaking sensitive information or raw stack traces.
+ */
+export function formatMediaError(err: unknown, deviceKind: 'camera' | 'microphone'): string {
+  const mediaErr = err as { name?: string; message?: string } | null;
+  const errName = mediaErr?.name || '';
+  const isCam = deviceKind === 'camera';
+
+  if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+    return isCam
+      ? 'Camera permission denied. Please allow camera access in browser permissions.'
+      : 'Microphone permission denied. Please allow microphone access in browser permissions.';
+  }
+  if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+    return isCam
+      ? 'No camera device found on this system. Please connect a webcam.'
+      : 'No microphone device found on this system. Please connect a microphone.';
+  }
+  if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+    return isCam
+      ? 'Camera is currently in use by another application or locked by OS.'
+      : 'Microphone is currently in use by another application or locked by OS.';
+  }
+  if (errName === 'OverconstrainedError') {
+    return isCam
+      ? 'Camera does not satisfy the requested constraints.'
+      : 'Microphone does not satisfy the requested constraints.';
+  }
+  if (errName === 'SecurityError') {
+    return isCam
+      ? 'Camera access blocked by browser security policy or insecure context.'
+      : 'Microphone access blocked by browser security policy or insecure context.';
+  }
+  if (errName === 'AbortError') {
+    return isCam
+      ? 'Camera hardware request timed out or was aborted. Please retry.'
+      : 'Microphone hardware request timed out or was aborted. Please retry.';
+  }
+
+  return isCam ? 'Could not access camera device.' : 'Could not access microphone device.';
+}
+
+/**
+ * Bounded wrapper around navigator.mediaDevices.getUserMedia.
+ * Enforces an upper time bound to guarantee the request never hangs indefinitely.
+ */
+export async function executeBoundedGetUserMedia(
+  constraints: MediaStreamConstraints,
+  timeoutMs: number = DEFAULT_MEDIA_TIMEOUT_MS,
+  customMediaDevices?: MediaDevices
+): Promise<MediaStream> {
+  const devices = customMediaDevices || (typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined);
+  if (!devices?.getUserMedia) {
+    const error = new Error('Media devices API is not supported in this browser.');
+    error.name = 'NotFoundError';
+    throw error;
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      const err = new Error(`Media device request timed out after ${timeoutMs}ms.`);
+      err.name = 'AbortError';
+      reject(err);
+    }, timeoutMs);
+  });
+
+  try {
+    const stream = await Promise.race([
+      devices.getUserMedia(constraints),
+      timeoutPromise,
+    ]);
+    return stream;
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+  }
 }
 
 export function useUserMedia() {
@@ -58,10 +146,7 @@ export function useUserMedia() {
   const isMountedRef = useRef<boolean>(true);
   const isCancelledRef = useRef<boolean>(false);
 
-  const stopTracks = useCallback(() => {
-    isCancelledRef.current = true;
-    requestIdRef.current += 1;
-
+  const stopTrackResources = useCallback(() => {
     const tracksToStop: MediaStreamTrack[] = [];
 
     if (streamRef.current) {
@@ -81,19 +166,24 @@ export function useUserMedia() {
         console.error(`[MEDIA] Error stopping track ${track.id}:`, e);
       }
     });
+  }, []);
+
+  const stopTracks = useCallback(() => {
+    isCancelledRef.current = true;
+    requestIdRef.current += 1;
+
+    stopTrackResources();
 
     setState((prev) => {
       if (prev.stream) {
         activeInterviewStreams.delete(prev.stream);
         prev.stream.getTracks().forEach((track) => {
-          if (!tracksToStop.includes(track)) {
-            try {
-              track.onmute = null;
-              track.onunmute = null;
-              track.stop();
-            } catch {
-              // Safe to ignore if track stop fails
-            }
+          try {
+            track.onmute = null;
+            track.onunmute = null;
+            track.stop();
+          } catch {
+            // Safe to ignore if track stop fails
           }
         });
       }
@@ -106,7 +196,7 @@ export function useUserMedia() {
         isLoading: false,
       };
     });
-  }, []);
+  }, [stopTrackResources]);
 
   const enumerateDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -126,7 +216,8 @@ export function useUserMedia() {
     async (cameraId?: string, micId?: string) => {
       if (!isMountedRef.current) return;
 
-      stopTracks();
+      // Clean up previous active hardware tracks without clearing React state immediately
+      stopTrackResources();
       isCancelledRef.current = false;
       const currentRequestId = ++requestIdRef.current;
 
@@ -164,64 +255,114 @@ export function useUserMedia() {
           };
 
       try {
-        let stream: MediaStream;
+        let stream: MediaStream | null = null;
+        let cameraErr: string | null = null;
+        let micErr: string | null = null;
+
+        // 1. Attempt combined acquisition first
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
+          stream = await executeBoundedGetUserMedia({
             video: videoConstraints,
             audio: audioConstraints,
           });
         } catch (firstErr: unknown) {
           const firstMediaErr = firstErr as { name?: string };
           if (firstMediaErr?.name === 'OverconstrainedError') {
-            console.warn('[MEDIA] OverconstrainedError on ideal constraints. Falling back to basic device constraints.');
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: cameraId ? { deviceId: { exact: cameraId } } : true,
-              audio: audioConstraints,
-            });
-          } else {
-            throw firstErr;
+            console.warn('[MEDIA] OverconstrainedError on combined constraints. Retrying with basic constraints.');
+            try {
+              stream = await executeBoundedGetUserMedia({
+                video: cameraId ? { deviceId: { exact: cameraId } } : true,
+                audio: audioConstraints,
+              });
+            } catch {
+              // Basic fallback failed; proceed to independent acquisition
+            }
+          }
+
+          // 2. If combined acquisition failed, attempt independent video and audio acquisitions
+          if (!stream) {
+            let videoTrack: MediaStreamTrack | null = null;
+            let audioTrack: MediaStreamTrack | null = null;
+
+            // Video acquisition attempt
+            try {
+              let vStream: MediaStream;
+              try {
+                vStream = await executeBoundedGetUserMedia({ video: videoConstraints });
+              } catch (vErr: unknown) {
+                if ((vErr as { name?: string })?.name === 'OverconstrainedError') {
+                  vStream = await executeBoundedGetUserMedia({
+                    video: cameraId ? { deviceId: { exact: cameraId } } : true,
+                  });
+                } else {
+                  throw vErr;
+                }
+              }
+              videoTrack = vStream.getVideoTracks()[0] || null;
+            } catch (vErr: unknown) {
+              cameraErr = formatMediaError(vErr, 'camera');
+            }
+
+            // Audio acquisition attempt
+            try {
+              let aStream: MediaStream;
+              try {
+                aStream = await executeBoundedGetUserMedia({ audio: audioConstraints });
+              } catch (aErr: unknown) {
+                if ((aErr as { name?: string })?.name === 'OverconstrainedError') {
+                  aStream = await executeBoundedGetUserMedia({
+                    audio: micId ? { deviceId: { exact: micId } } : true,
+                  });
+                } else {
+                  throw aErr;
+                }
+              }
+              audioTrack = aStream.getAudioTracks()[0] || null;
+            } catch (aErr: unknown) {
+              micErr = formatMediaError(aErr, 'microphone');
+            }
+
+            const acquiredTracks = [videoTrack, audioTrack].filter(
+              (t): t is MediaStreamTrack => Boolean(t && t.readyState === 'live')
+            );
+
+            if (acquiredTracks.length > 0) {
+              stream = new MediaStream(acquiredTracks);
+            } else {
+              // Both failed: report respective errors cleanly
+              const combinedError = new Error(cameraErr || micErr || 'Could not access media devices.');
+              (combinedError as { cameraError?: string; micError?: string }).cameraError = cameraErr || undefined;
+              (combinedError as { cameraError?: string; micError?: string }).micError = micErr || undefined;
+              throw combinedError;
+            }
           }
         }
 
         // CRITICAL GUARD: Stop tracks immediately if unmounted, cancelled, or superseded during await
         if (!isMountedRef.current || isCancelledRef.current || currentRequestId !== requestIdRef.current) {
           console.warn('[MEDIA] Late getUserMedia resolved after cancellation, unmount, or newer request. Stopping all tracks immediately.');
-          stream.getTracks().forEach((track) => {
-            try {
-              track.onmute = null;
-              track.onunmute = null;
-              track.stop();
-            } catch {
-              // Safe ignore
-            }
-          });
+          if (stream) {
+            stream.getTracks().forEach((track) => {
+              try {
+                track.onmute = null;
+                track.onunmute = null;
+                track.stop();
+              } catch {
+                // Safe ignore
+              }
+            });
+          }
           return;
         }
 
         activeInterviewStreams.add(stream);
         streamRef.current = stream;
 
-        const hasVideo = stream.getVideoTracks().length > 0;
-        const hasAudio = stream.getAudioTracks().length > 0;
+        const hasVideo = stream.getVideoTracks().length > 0 && stream.getVideoTracks()[0].readyState === 'live';
+        const hasAudio = stream.getAudioTracks().length > 0 && stream.getAudioTracks()[0].readyState === 'live';
 
         const videoTrack = stream.getVideoTracks()[0];
         const audioTrack = stream.getAudioTracks()[0];
-
-        // Inspect track capabilities for hardware zoom and set to widest angle (minimum zoom) if supported
-        if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
-          try {
-            const capabilities = videoTrack.getCapabilities() as { zoom?: { min?: number } };
-            if (capabilities && capabilities.zoom && typeof capabilities.zoom.min === 'number') {
-              if (typeof videoTrack.applyConstraints === 'function') {
-                await videoTrack.applyConstraints({
-                  advanced: [{ zoom: capabilities.zoom.min } as MediaTrackConstraintSet],
-                });
-              }
-            }
-          } catch {
-            // Hardware PTZ zoom constraint is best-effort; safe to continue
-          }
-        }
 
         // Secondary check after zoom constraint promise
         if (!isMountedRef.current || isCancelledRef.current || currentRequestId !== requestIdRef.current) {
@@ -261,8 +402,8 @@ export function useUserMedia() {
           cameraGranted: hasVideo,
           micGranted: hasAudio,
           isMicHardwareMuted: audioTrack ? audioTrack.muted : false,
-          cameraError: hasVideo ? null : 'No camera video track detected.',
-          micError: hasAudio ? null : 'No microphone audio track detected.',
+          cameraError: hasVideo ? null : (cameraErr || 'No camera video track detected.'),
+          micError: hasAudio ? null : (micErr || 'No microphone audio track detected.'),
           isLoading: false,
           selectedCameraId: videoTrack?.getSettings()?.deviceId || cameraId || '',
           selectedMicId: audioTrack?.getSettings()?.deviceId || micId || '',
@@ -272,33 +413,12 @@ export function useUserMedia() {
       } catch (err: unknown) {
         if (!isMountedRef.current || currentRequestId !== requestIdRef.current) return;
 
-        const mediaErr = err as { name?: string; message?: string } | null;
+        const mediaErr = err as { name?: string; message?: string; cameraError?: string; micError?: string } | null;
         console.error('[MEDIA] getUserMedia failed. Error name:', mediaErr?.name, 'message:', mediaErr?.message);
-        stopTracks();
-        const errName = mediaErr?.name || '';
+        stopTrackResources();
 
-        let cameraErr = 'Could not access camera.';
-        let micErr = 'Could not access microphone.';
-
-        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-          cameraErr = 'Camera permission denied. Please allow camera access in browser permissions.';
-          micErr = 'Microphone permission denied. Please allow microphone access in browser permissions.';
-        } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-          cameraErr = 'No camera device found on this system.';
-          micErr = 'No microphone device found on this system.';
-        } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
-          cameraErr = 'Camera is currently in use by another application or locked by OS.';
-          micErr = 'Microphone is currently in use by another application or locked by OS.';
-        } else if (errName === 'OverconstrainedError') {
-          cameraErr = 'Camera does not satisfy the requested constraints.';
-          micErr = 'Microphone does not satisfy the requested constraints.';
-        } else if (errName === 'SecurityError') {
-          cameraErr = 'Camera access blocked by browser security policy or insecure context.';
-          micErr = 'Microphone access blocked by browser security policy or insecure context.';
-        } else if (errName === 'AbortError') {
-          cameraErr = 'Camera hardware request was aborted.';
-          micErr = 'Microphone hardware request was aborted.';
-        }
+        const cameraErr = mediaErr?.cameraError || formatMediaError(err, 'camera');
+        const micErr = mediaErr?.micError || formatMediaError(err, 'microphone');
 
         setState((prev) => ({
           ...prev,
@@ -311,7 +431,7 @@ export function useUserMedia() {
         }));
       }
     },
-    [enumerateDevices, stopTracks]
+    [enumerateDevices, stopTrackResources]
   );
 
   useEffect(() => {

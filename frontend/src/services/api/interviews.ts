@@ -64,15 +64,28 @@ export const interviewsApi = {
       console.error('[INTERVIEWS] Edge Function generation failed:', error);
 
       let serverErrorMessage = '';
+      let serverErrorDetails = '';
+      let httpStatus = 0;
+
       if (error && typeof error === 'object' && 'context' in error && error.context) {
         try {
           const res = error.context as Response;
+          httpStatus = res.status || 0;
           const cloned = typeof res.clone === 'function' ? res.clone() : res;
           const json = await cloned.json();
-          serverErrorMessage = json?.message || json?.error || '';
+          serverErrorMessage = json?.message || '';
+          if (json?.error && typeof json.error === 'string' && !serverErrorMessage) {
+            if (!/^[A-Z0-9_]+$/.test(json.error.trim())) {
+              serverErrorMessage = json.error;
+            }
+          }
+          if (json?.details && typeof json.details === 'string') {
+            serverErrorDetails = json.details;
+          }
         } catch {
           try {
             const res = error.context as Response;
+            httpStatus = res.status || 0;
             serverErrorMessage = await res.text();
           } catch {
             // Safely ignore parse failure
@@ -88,17 +101,62 @@ export const interviewsApi = {
         'Server failed to generate interview questions. Please try again.';
 
       let userFacingMessage = rawMsg;
-      if (typeof rawMsg === 'string') {
-        if (rawMsg.includes('non-2xx status code')) {
+
+      // 1. If details or status explicitly indicate timeout / deadline, prioritize timeout message
+      if (
+        httpStatus === 504 ||
+        httpStatus === 408 ||
+        serverErrorDetails.includes('Signal timed out') ||
+        serverErrorDetails.includes('deadline exceeded') ||
+        serverErrorDetails.includes('timed out') ||
+        (serverErrorMessage && (serverErrorMessage.includes('timed out') || serverErrorMessage.includes('deadline exceeded')))
+      ) {
+        userFacingMessage =
+          'AI interviewer question generation timed out. Please click "Retry Initialization" to reconnect.';
+      } else if (
+        serverErrorMessage &&
+        typeof serverErrorMessage === 'string' &&
+        serverErrorMessage.trim() &&
+        !/^[A-Z0-9_]+$/.test(serverErrorMessage.trim())
+      ) {
+        // Honor explicit structured message from backend
+        userFacingMessage = serverErrorMessage.trim();
+      } else if (typeof rawMsg === 'string') {
+        // 2. Classify raw HTTP / network errors cleanly by status code and intent
+        if (
+          rawMsg.includes('504') ||
+          rawMsg.includes('timed out') ||
+          rawMsg.includes('deadline exceeded')
+        ) {
           userFacingMessage =
-            'AI Interviewer service timed out or was temporarily unreachable. Please click "Retry Initialization" to connect.';
+            'AI interviewer question generation timed out. Please click "Retry Initialization" to reconnect.';
         } else if (
+          httpStatus === 401 ||
+          httpStatus === 403 ||
+          rawMsg.includes('401') ||
+          rawMsg.includes('403') ||
+          rawMsg.includes('UNAUTHORIZED') ||
+          rawMsg.includes('authentication error') ||
+          serverErrorDetails.includes('authentication error')
+        ) {
+          userFacingMessage =
+            'AI interviewer service authentication error. Please verify API configuration or sign in again.';
+        } else if (httpStatus === 404 || rawMsg.includes('404')) {
+          userFacingMessage =
+            'Interview question generation service is not available at this endpoint.';
+        } else if (httpStatus === 429 || rawMsg.includes('429') || rawMsg.includes('rate limit')) {
+          userFacingMessage =
+            'The AI interviewer service is currently experiencing high demand. Please click "Retry Initialization" to reconnect.';
+        } else if (
+          httpStatus === 503 ||
           rawMsg.includes('experiencing high demand') ||
-          rawMsg.includes('UNAVAILABLE') ||
-          rawMsg.includes('503')
+          rawMsg.includes('UNAVAILABLE')
         ) {
           userFacingMessage =
             'The AI interviewer service is currently experiencing high demand. Please click "Retry Initialization" to reconnect.';
+        } else if (rawMsg.includes('non-2xx status code')) {
+          userFacingMessage =
+            'AI Interviewer service timed out or was temporarily unreachable. Please click "Retry Initialization" to connect.';
         }
       }
 
@@ -228,4 +286,46 @@ export const interviewsApi = {
       endedAt: new Date().toISOString(),
     };
   },
+
+  /**
+   * Requests a temporary scoped access token from Supabase Edge Function 'generate-deepgram-token'.
+   * Never exposes permanent secrets to the client.
+   */
+  getDeepgramToken: async (): Promise<{ token: string; expiresIn: number; model: string; url: string }> => {
+    // 1. Primary: Request from Supabase Edge Function
+    try {
+      const { data, error } = await supabase.functions.invoke('generate-deepgram-token', {
+        method: 'POST',
+      });
+
+      if (!error && data?.token) {
+        return data as { token: string; expiresIn: number; model: string; url: string };
+      }
+    } catch (edgeErr) {
+      console.warn('[INTERVIEWS] Supabase Edge Function generate-deepgram-token failed:', edgeErr);
+    }
+
+    // 2. Dev mode fallback: Check local Vite dev middleware /api/deepgram-token
+    const isDev = Boolean(
+      (typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) ||
+      (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production')
+    );
+
+    if (isDev && typeof fetch !== 'undefined') {
+      try {
+        const devRes = await fetch('/api/deepgram-token', { method: 'POST' });
+        if (devRes.ok) {
+          const devData = await devRes.json();
+          if (devData?.token) {
+            return devData as { token: string; expiresIn: number; model: string; url: string };
+          }
+        }
+      } catch {
+        // Dev middleware not available
+      }
+    }
+
+    throw new Error('Speech recognition token service is currently unreachable.');
+  },
 };
+
