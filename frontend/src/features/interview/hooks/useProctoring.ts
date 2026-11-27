@@ -10,6 +10,12 @@ export interface UseProctoringOptions {
   candidateSpeaking?: boolean;
   stream?: MediaStream | null;
   faceState?: FaceValidationState;
+  /**
+   * Whether strict media proctoring (e.g. enterprise proctored exam) is enabled.
+   * Default: false for normal ASCEND interviews. Camera and facial analysis
+   * are never required or used to terminate normal interviews.
+   */
+  enableStrictProctoring?: boolean;
   onTerminated?: (reason: TerminationReason) => void;
   /**
    * Configurable inactivity check interval in milliseconds.
@@ -24,7 +30,7 @@ export function useProctoring({
   currentState,
   candidateSpeaking = false,
   stream = null,
-  faceState,
+  enableStrictProctoring = false,
   onTerminated,
   inactivityIntervalMs = 180000, // 3 minutes production default
 }: UseProctoringOptions) {
@@ -33,26 +39,26 @@ export function useProctoring({
   const [isTerminated, setIsTerminated] = useState(false);
 
   // Media Proctoring State
-  const [mediaWarningCount, setMediaWarningCount] = useState<number>(0);
+  const [mediaWarningCount] = useState<number>(0);
   const [isMediaPaused, setIsMediaPaused] = useState<boolean>(false);
   const [mediaPauseMessage, setMediaPauseMessage] = useState<string>('');
 
   const lastCandidateActivityRef = useRef<number>(Date.now());
   const terminationInProgressRef = useRef<boolean>(false);
-  const wasMediaViolatedRef = useRef<boolean>(false);
-  const mediaWarningCountRef = useRef<number>(0);
 
   const isActiveSession = Boolean(
     sessionId &&
       currentState !== 'SETUP' &&
       currentState !== 'COMPLETE' &&
-      currentState !== 'TERMINATED'
+      currentState !== 'completed' &&
+      currentState !== 'TERMINATED' &&
+      currentState !== 'cancelled'
   );
 
   // Idempotent Termination Handler
   const handleTerminate = useCallback(
     async (reason: TerminationReason, useKeepalive = false) => {
-      if (!sessionId || terminationInProgressRef.current || isTerminated) return;
+      if (terminationInProgressRef.current || isTerminated) return;
       terminationInProgressRef.current = true;
 
       setIsTerminated(true);
@@ -60,10 +66,12 @@ export function useProctoring({
       setWarningLevel(0);
       setIsMediaPaused(false);
 
-      try {
-        await interviewsApi.terminateSession(sessionId, reason, useKeepalive);
-      } catch (err) {
-        console.error('Failed to terminate session on backend:', err);
+      if (sessionId) {
+        try {
+          await interviewsApi.terminateSession(sessionId, reason, useKeepalive);
+        } catch (err) {
+          console.error('Failed to terminate session on backend:', err);
+        }
       }
 
       if (onTerminated) {
@@ -102,13 +110,13 @@ export function useProctoring({
     };
   }, [isActiveSession, sessionId]);
 
-  // 2. Tab Switch / Page Visibility Listener
+  // 2. Tab Switch / Page Visibility Listener (Strict proctoring only)
   useEffect(() => {
-    if (!isActiveSession || !sessionId) return;
+    if (!isActiveSession || !sessionId || !enableStrictProctoring) return;
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        // Candidate navigated away / switched tabs while interview is active
+        // Candidate navigated away / switched tabs while interview is active in strict mode
         handleTerminate('TAB_SWITCH');
       }
     };
@@ -118,86 +126,41 @@ export function useProctoring({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isActiveSession, sessionId, handleTerminate]);
+  }, [isActiveSession, sessionId, enableStrictProctoring, handleTerminate]);
 
-  // 3. Media Proctoring Monitor (Actual MediaStreamTrack state inspection)
+  // 3. Media Proctoring Monitor
+  // Normal ASCEND interviews do not require facial analysis or camera-dependent termination.
+  // Camera toggles, disconnections, missing webcams, or face variations MUST NEVER terminate the interview with MEDIA_FAILURE.
   useEffect(() => {
-    if (!isActiveSession || isTerminated) {
+    if (!isActiveSession || isTerminated || !enableStrictProctoring) {
+      if (isMediaPaused) {
+        setIsMediaPaused(false);
+        setMediaPauseMessage('');
+      }
       return;
     }
 
     const checkMediaTracks = () => {
       if (!stream) return;
 
-      const videoTrack = stream.getVideoTracks()[0];
       const audioTrack = stream.getAudioTracks()[0];
+      // Only notify if microphone hardware was completely unplugged during an active strict session
+      const isMicMissing = Boolean(!audioTrack || audioTrack.readyState === 'ended');
 
-      // Camera violation condition: videoTrack exists AND videoTrack.enabled === false
-      const isCamViolated = Boolean(videoTrack && videoTrack.enabled === false);
-      // Microphone violation condition: audioTrack exists AND audioTrack.enabled === false
-      const isMicViolated = Boolean(audioTrack && audioTrack.enabled === false);
-      // Face proctoring violation condition: camera active but invalid face state
-      const isFaceViolated = Boolean(
-        videoTrack &&
-          videoTrack.enabled &&
-          faceState &&
-          faceState !== 'READY' &&
-          faceState !== 'VALIDATING' &&
-          faceState !== 'INITIALIZING'
-      );
-
-      const isViolated = isCamViolated || isMicViolated || isFaceViolated;
-
-      if (isViolated) {
-        let msg = '';
-        if (isCamViolated && isMicViolated) {
-          msg = 'Enable your camera and microphone to resume the interview.';
-        } else if (isCamViolated) {
-          msg = 'Enable your camera to resume the interview.';
-        } else if (isMicViolated) {
-          msg = 'Enable your microphone to resume the interview.';
-        } else if (faceState === 'MULTIPLE_FACES') {
-          msg = 'Only one person should be visible on camera to resume the interview.';
-        } else if (faceState === 'FACE_TOO_SMALL') {
-          msg = 'Move closer so your face is clearly visible to resume the interview.';
-        } else if (faceState === 'FACE_OUT_OF_BOUNDS') {
-          msg = 'Center your face in the camera to resume the interview.';
-        } else {
-          msg = 'Ensure your face is clearly visible in the camera to resume the interview.';
-        }
-        setMediaPauseMessage(msg);
-
-        // Count violations on edge transition: enabled -> disabled / face violated
-        if (!wasMediaViolatedRef.current) {
-          wasMediaViolatedRef.current = true;
-          const nextCount = mediaWarningCountRef.current + 1;
-          mediaWarningCountRef.current = nextCount;
-          setMediaWarningCount(nextCount);
-
-          if (nextCount >= 3) {
-            // Atomic 3rd violation: immediately terminate without entering MEDIA_PAUSED or showing popup
-            setIsMediaPaused(false);
-            handleTerminate('MEDIA_FAILURE');
-          } else {
-            // 1st or 2nd violation: show popup and signal pause
-            setIsMediaPaused(true);
-          }
-        }
-      } else {
-        // Media & face presence restored
-        if (wasMediaViolatedRef.current) {
-          wasMediaViolatedRef.current = false;
-          setIsMediaPaused(false);
-          setMediaPauseMessage('');
-        }
+      if (isMicMissing) {
+        setMediaPauseMessage('Microphone disconnected. Please reconnect your microphone to continue.');
+        setIsMediaPaused(true);
+      } else if (isMediaPaused) {
+        setIsMediaPaused(false);
+        setMediaPauseMessage('');
       }
     };
 
     checkMediaTracks();
-    const interval = setInterval(checkMediaTracks, 250);
+    const interval = setInterval(checkMediaTracks, 1000);
 
     return () => clearInterval(interval);
-  }, [stream, faceState, isActiveSession, isTerminated, handleTerminate]);
+  }, [stream, isActiveSession, isTerminated, enableStrictProctoring, isMediaPaused]);
 
   // 4. Candidate Inactivity Monitor (3-Stage Sequence; Suspended during MEDIA_PAUSED)
   useEffect(() => {
@@ -240,4 +203,3 @@ export function useProctoring({
     handleTerminate,
   };
 }
-

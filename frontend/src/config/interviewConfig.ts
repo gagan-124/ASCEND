@@ -1,4 +1,19 @@
-export type InterviewState =
+export type CanonicalInterviewState =
+  | 'initializing'
+  | 'introduction'
+  | 'awaiting_readiness'
+  | 'asking_question'
+  | 'awaiting_answer'
+  | 'processing_answer'
+  | 'follow_up'
+  | 'paused'
+  | 'resuming'
+  | 'completing'
+  | 'completed'
+  | 'cancelled'
+  | 'error';
+
+export type LegacyInterviewState =
   | 'SETUP'
   | 'READY'
   | 'QUESTION'
@@ -14,6 +29,8 @@ export type InterviewState =
   | 'INVALID_CHEATING'
   | 'SESSION_EXPIRED'
   | 'MEDIA_PAUSED';
+
+export type InterviewState = CanonicalInterviewState | LegacyInterviewState;
 
 export const INTERVIEW_CONFIG = {
   MAX_RESPONSE_TIME_SECONDS: 240, // 4 minutes

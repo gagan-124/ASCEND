@@ -67,29 +67,29 @@ export const InterviewInitOverlay: React.FC<InterviewInitOverlayProps> = ({
       role="status"
       aria-busy="true"
       aria-live="polite"
-      className="fixed inset-0 z-50 bg-[#06111E] text-[#F6EFE4] flex flex-col items-center justify-center p-6 select-none font-sans"
+      className="fixed inset-0 z-50 bg-[#000000] text-white flex flex-col items-center justify-center p-6 select-none font-sans"
     >
-      <div className="w-full max-w-md p-6 sm:p-8 rounded-2xl bg-[#0E1D30] border border-border/40 shadow-2xl space-y-6">
+      <div className="w-full max-w-md p-6 sm:p-8 rounded-2xl bg-[#0a0a0a] border border-[#1f1f1f] space-y-6">
         {/* Header */}
         <div className="space-y-1.5 text-center">
-          <span className="text-[11px] font-mono uppercase tracking-widest text-accent font-semibold">
+          <span className="text-[11px] font-mono uppercase tracking-widest text-white/50 font-semibold">
             INTERVIEW INITIALIZATION
           </span>
-          <h2 className="text-xl sm:text-2xl font-stardom text-foreground uppercase tracking-tight">
+          <h2 className="text-xl sm:text-2xl font-stardom uppercase tracking-tight">
             {roleTitle}
           </h2>
         </div>
 
         {/* Error Banner - Guaranteed non-empty, actionable card */}
         {hasError && (
-          <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-xs space-y-3 shadow-lg animate-in fade-in duration-200">
+          <div className="p-4 rounded-xl bg-[#140d0d] border border-rose-500/25 text-rose-200 text-xs space-y-3">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <div className="space-y-1 flex-1">
                 <h3 className="font-mono font-bold text-xs uppercase tracking-wider text-rose-300">
                   Initialization Interrupted
                 </h3>
-                <p className="text-[12px] text-rose-200/90 leading-relaxed font-sans">
+                <p className="text-[12px] text-rose-200/80 leading-relaxed font-sans">
                   {error?.trim() || 'The AI interviewer service timed out or was temporarily unreachable. Please retry.'}
                 </p>
               </div>
@@ -101,7 +101,7 @@ export const InterviewInitOverlay: React.FC<InterviewInitOverlayProps> = ({
                   type="button"
                   onClick={onRetry}
                   disabled={isRetrying}
-                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white font-mono text-[11px] font-bold uppercase tracking-wider transition-colors shadow-sm cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
+                  className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-white/90 disabled:opacity-60 text-black font-mono text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   <RefreshCw className={cn("w-3 h-3", isRetrying && "animate-spin")} />
                   <span>{isRetrying ? 'Reconnecting...' : 'Retry Initialization'}</span>
@@ -112,7 +112,7 @@ export const InterviewInitOverlay: React.FC<InterviewInitOverlayProps> = ({
                   type="button"
                   onClick={onCancel}
                   disabled={isRetrying}
-                  className="px-3 py-1.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/10 disabled:opacity-50 text-rose-300 font-mono text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-lg border border-[#262626] hover:bg-white/5 disabled:opacity-50 text-white/70 font-mono text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   <LogOut className="w-3 h-3" />
                   <span>Cancel</span>
@@ -135,17 +135,17 @@ export const InterviewInitOverlay: React.FC<InterviewInitOverlayProps> = ({
                 key={stepItem.id}
                 className={cn(
                   'p-3.5 rounded-xl border transition-all duration-200 flex items-start gap-3.5',
-                  isCurrent && 'bg-surface/80 border-accent/40 text-foreground',
-                  isCompleted && 'bg-surface/30 border-border/20 text-foreground/80',
-                  isPending && 'bg-surface/10 border-border/10 text-foreground/40'
+                  isCurrent && 'bg-[#141414] border-[#333333] text-white',
+                  isCompleted && 'bg-[#0d0d0d] border-[#1f1f1f] text-white/70',
+                  isPending && 'bg-transparent border-[#161616] text-white/40'
                 )}
               >
                 <div
                   className={cn(
                     'p-2 rounded-lg shrink-0 mt-0.5',
-                    isCurrent && 'bg-accent/20 text-accent border border-accent/30',
-                    isCompleted && 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30',
-                    isPending && 'bg-surface/40 text-foreground/30'
+                    isCurrent && 'bg-white/10 text-white border border-white/15',
+                    isCompleted && 'bg-white/5 text-white/60 border border-white/10',
+                    isPending && 'bg-transparent text-white/30 border border-transparent'
                   )}
                 >
                   <Icon className="w-4 h-4" />
@@ -157,13 +157,13 @@ export const InterviewInitOverlay: React.FC<InterviewInitOverlayProps> = ({
                       {stepItem.label}
                     </span>
                     {isCurrent && (
-                      <div className="w-2 h-2 rounded-full bg-accent animate-ping motion-reduce:animate-none" />
+                      <div className="w-2 h-2 rounded-full bg-white/70" />
                     )}
                     {isCompleted && (
-                      <span className="text-[10px] font-mono text-emerald-400 font-bold uppercase">Done</span>
+                      <span className="text-[10px] font-mono text-white/50 font-bold uppercase">Done</span>
                     )}
                   </div>
-                  <p className="text-[11px] text-foreground/60 leading-relaxed font-sans">
+                  <p className="text-[11px] text-white/45 leading-relaxed font-sans">
                     {stepItem.detail}
                   </p>
                 </div>

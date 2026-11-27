@@ -16,7 +16,7 @@ export interface ResumeScreeningFlowProps {
     candidateIntelligence?: CandidateIntelligence;
     jobDescription: string;
     experienceLevel: 'Entry' | 'Mid' | 'Senior' | 'Lead';
-    focusArea: 'Comprehensive' | 'Technical' | 'Behavioral';
+    focusArea: 'Comprehensive' | 'Technical' | 'Behavioral' | 'System Design';
     selectedRoleTitle?: string;
   }) => void;
   onBack: () => void;
@@ -51,7 +51,7 @@ export const ResumeScreeningFlow: React.FC<ResumeScreeningFlowProps> = ({
   const [experienceLevel, setExperienceLevel] = useState<'Entry' | 'Mid' | 'Senior' | 'Lead'>(
     setupConfig.experienceLevel || 'Senior'
   );
-  const [focusArea, setFocusArea] = useState<'Comprehensive' | 'Technical' | 'Behavioral'>(
+  const [focusArea, setFocusArea] = useState<'Comprehensive' | 'Technical' | 'Behavioral' | 'System Design'>(
     setupConfig.focusArea || 'Comprehensive'
   );
 
@@ -398,8 +398,8 @@ export const ResumeScreeningFlow: React.FC<ResumeScreeningFlowProps> = ({
               <label className="text-xs font-mono font-bold uppercase tracking-wider text-foreground">
                 4. Evaluation Focus
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                {(['Comprehensive', 'Technical', 'Behavioral'] as const).map((focus) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+                {(['Comprehensive', 'Technical', 'Behavioral', 'System Design'] as const).map((focus) => (
                   <button
                     key={focus}
                     type="button"

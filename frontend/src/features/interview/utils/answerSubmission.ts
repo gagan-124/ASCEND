@@ -25,8 +25,9 @@ export interface CandidateTranscriptEntry {
  * 1. Single in-flight submission (prevents concurrent submissions).
  * 2. Retention of captured answer and duration across submission failures.
  * 3. Prevention of placeholder fallback when legitimate speech is present.
- * 4. Safe retry using retained snapshot rather than stale React state.
- * 5. Clean state release only upon confirmed persistence success.
+ * 4. Preservation of candidate's reviewed/edited live answer draft over stale audio.
+ * 5. Safe retry using retained snapshot rather than stale React state.
+ * 6. Clean state release only upon confirmed persistence success.
  */
 export class AnswerSubmissionCoordinator {
   private isSubmitting = false;
@@ -55,6 +56,7 @@ export class AnswerSubmissionCoordinator {
    * If a previous submission failed on this question, reuses the retained answer and duration.
    * Otherwise, captures authoritative answer from speech sources:
    * (flushed speech -> live answer -> speech transcript).
+   * A candidate's manual review/edit in the live answer box is strictly preserved.
    * A placeholder is ONLY used if no candidate speech was captured anywhere.
    */
   prepareAnswer(params: CaptureAnswerParams = {}): PreparedAnswer {
@@ -70,9 +72,21 @@ export class AnswerSubmissionCoordinator {
     const live = (params.candidateLiveAnswer || '').trim();
     const transcript = (params.speechTranscript || '').trim();
 
-    // Priority: flushed speech (immediate authoritative flush) -> live answer state -> raw transcript
-    const speechCandidates = [flushed, live, transcript];
-    const legitimateAnswer = speechCandidates.find((s) => s.length > 0);
+    // Determine legitimate candidate answer:
+    // If the candidate typed or edited an answer in the live answer box, candidate's reviewed/edited answer is authoritative.
+    // If the candidate only spoke (live answer was populated from speech), flushed speech contains the latest flushed words.
+    let legitimateAnswer = '';
+    if (live && flushed) {
+      if (flushed.toLowerCase().includes(live.toLowerCase())) {
+        // Speech stream completed and contains all live words plus any final flushed tokens
+        legitimateAnswer = flushed;
+      } else {
+        // Candidate manually reviewed, edited, or appended to live answer draft
+        legitimateAnswer = live;
+      }
+    } else {
+      legitimateAnswer = flushed || live || transcript;
+    }
 
     const answer = legitimateAnswer || 'Candidate advanced to next question.';
     const duration = Math.max(0, Math.floor(params.questionElapsedSeconds || 0));

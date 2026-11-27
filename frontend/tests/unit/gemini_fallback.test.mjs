@@ -122,21 +122,21 @@ async function executeGeminiFallbackOrchestration({
 
 test('Gemini Fallback & Availability Hardening', async (t) => {
   const standardCandidateModels = [
+    'gemini-3.8-flash',
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
-    'gemini-3.8-flash',
   ];
 
   await t.test('1. Gemini 503 on primary model triggers successful fallback to secondary model', async () => {
     const fetchMock = async (model) => {
-      if (model === 'gemini-3.5-flash-lite') {
+      if (model === 'gemini-3.8-flash') {
         return {
           ok: false,
           status: 503,
           text: async () => '{"error": {"code": 503, "message": "This model is currently experiencing high demand.", "status": "UNAVAILABLE"}}',
         };
       }
-      if (model === 'gemini-3.1-flash-lite') {
+      if (model === 'gemini-3.5-flash-lite') {
         return {
           ok: true,
           status: 200,
@@ -174,13 +174,13 @@ test('Gemini Fallback & Availability Hardening', async (t) => {
 
     assert.equal(result.success, true);
     assert.equal(result.questions.length, 1);
-    assert.deepEqual(result.attemptsLog, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    assert.deepEqual(result.attemptsLog, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
     assert.equal(result.questions[0].category, 'technical');
   });
 
   await t.test('2. Gemini 429 rate limit on primary model triggers successful fallback', async () => {
     const fetchMock = async (model) => {
-      if (model === 'gemini-3.5-flash-lite') {
+      if (model === 'gemini-3.8-flash') {
         return {
           ok: false,
           status: 429,
@@ -221,13 +221,13 @@ test('Gemini Fallback & Availability Hardening', async (t) => {
     });
 
     assert.equal(result.success, true);
-    assert.equal(result.attemptsLog[0], 'gemini-3.5-flash-lite');
-    assert.equal(result.attemptsLog[1], 'gemini-3.1-flash-lite');
+    assert.equal(result.attemptsLog[0], 'gemini-3.8-flash');
+    assert.equal(result.attemptsLog[1], 'gemini-3.5-flash-lite');
   });
 
   await t.test('3. Timeout on primary attempt triggers fallback to next model', async () => {
     const fetchMock = async (model) => {
-      if (model === 'gemini-3.5-flash-lite') {
+      if (model === 'gemini-3.8-flash') {
         const timeoutErr = new Error('The operation was aborted due to timeout');
         timeoutErr.name = 'TimeoutError';
         throw timeoutErr;
@@ -266,7 +266,7 @@ test('Gemini Fallback & Availability Hardening', async (t) => {
     });
 
     assert.equal(result.success, true);
-    assert.deepEqual(result.attemptsLog, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    assert.deepEqual(result.attemptsLog, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
   });
 
   await t.test('4. All models unavailable returns structured error without silent mock fallback', async () => {
@@ -526,11 +526,11 @@ test('Gemini Fallback & Availability Hardening', async (t) => {
       fetchFn: fetchMock,
     });
 
-    // Exact order must be: Primary (gemini-3.5-flash-lite) -> Fallback 1 (gemini-3.1-flash-lite) -> Fallback 2 (gemini-3.8-flash)
+    // Exact order must be: Primary (gemini-3.8-flash) -> Fallback 1 (gemini-3.5-flash-lite) -> Fallback 2 (gemini-3.1-flash-lite)
     assert.deepEqual(callSequence, [
+      'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-3.8-flash',
     ]);
 
     // Ensure none of the attempted models were in the retired list
@@ -545,7 +545,7 @@ test('Gemini Fallback & Availability Hardening', async (t) => {
 
   await t.test('13. HTTP 400 bad request error immediately aborts without hammering subsequent models', async () => {
     const fetchMock = async (model) => {
-      if (model === 'gemini-3.5-flash-lite') {
+      if (model === 'gemini-3.8-flash') {
         return {
           ok: false,
           status: 400,
@@ -562,7 +562,7 @@ test('Gemini Fallback & Availability Hardening', async (t) => {
 
     assert.equal(result.success, false);
     assert.equal(result.attemptsLog.length, 1);
-    assert.equal(result.attemptsLog[0], 'gemini-3.5-flash-lite');
+    assert.equal(result.attemptsLog[0], 'gemini-3.8-flash');
     assert.match(result.lastAiError, /HTTP 400/);
   });
 });

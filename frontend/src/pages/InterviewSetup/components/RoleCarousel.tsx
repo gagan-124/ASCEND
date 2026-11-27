@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { INTERVIEW_ROLES, type InterviewRole } from '../data/roles';
-import { RoleSpotlightCard, FIELD_GLOW } from './RoleSpotlightCard';
+import { RoleSpotlightCard } from './RoleSpotlightCard';
 import { ChevronLeft, ChevronRight, ArrowRight, RotateCcw, CheckCircle2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/uiStore';
@@ -47,7 +47,6 @@ export const RoleCarousel: React.FC<RoleCarouselProps> = ({
 
   const rolesCount = fieldRoles.length;
   const activeRole = fieldRoles[activeIndex] || fieldRoles[0];
-  const fieldGlow = FIELD_GLOW[selectedFieldId] || { color: '#DAC0A3', rgb: '218, 192, 163' };
 
   const handleNext = useCallback(() => {
     if (roleConfirmed || rolesCount === 0) return;
@@ -105,32 +104,13 @@ export const RoleCarousel: React.FC<RoleCarouselProps> = ({
       initial={{ opacity: 0, y: 15 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: 'easeOut' }}
-      className={cn('w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col items-center select-none', className)}
+      className={cn('w-full max-w-6xl mx-auto px-2 sm:px-4 py-1 sm:py-2 flex flex-col items-center select-none', className)}
     >
-      {/* Active Selection Info Bar */}
-      <div className="w-full flex items-center justify-center sm:justify-start mb-4 px-2">
-        <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-foreground/60">
-            PROFILE SELECTION:
-          </span>
-          <span
-            style={{
-              borderColor: `rgba(${fieldGlow.rgb}, 0.4)`,
-              backgroundColor: `rgba(${fieldGlow.rgb}, 0.12)`,
-              color: fieldGlow.color,
-            }}
-            className="font-mono text-xs font-bold uppercase tracking-widest px-2.5 py-0.5 rounded border transition-colors"
-          >
-            {activeRole?.title}
-          </span>
-        </div>
-      </div>
-
-      {/* Spotlight Carousel Stage - Height tailored for portrait cards */}
+      {/* Spotlight Carousel Stage - Compact responsive height tailored for viewport fit */}
       <div
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
-        className="relative w-full h-[450px] sm:h-[485px] md:h-[500px] flex items-center justify-center overflow-visible my-3 touch-pan-y"
+        className="relative w-full h-[340px] xs:h-[365px] sm:h-[395px] md:h-[415px] flex items-center justify-center overflow-visible my-1 sm:my-1.5 touch-pan-y"
       >
         {/* 3D Perspective Card Deck */}
         <div className="relative w-full h-full flex items-center justify-center perspective-[1000px] z-10">
@@ -168,7 +148,7 @@ export const RoleCarousel: React.FC<RoleCarouselProps> = ({
               onClick={handlePrev}
               aria-label="Previous Role Profile"
               className={cn(
-                'absolute left-1 sm:left-2 md:left-6 z-40 w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer',
+                'absolute left-1 sm:left-2 md:left-4 z-40 w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center cursor-pointer',
                 'backdrop-blur-md transition-transform duration-150 ease-out hover:-translate-y-0.5 hover:scale-[1.03] active:translate-y-0.5 active:scale-[0.97]',
                 isDark
                   ? 'bg-[#0A121D]/92 border border-[#F8F0E5]/12 text-[#F8F0E5] shadow-[8px_8px_18px_rgba(0,0,0,0.5),-4px_-4px_10px_rgba(255,255,255,0.025),inset_1px_1px_0_rgba(255,255,255,0.06)]'
@@ -183,7 +163,7 @@ export const RoleCarousel: React.FC<RoleCarouselProps> = ({
               onClick={handleNext}
               aria-label="Next Role Profile"
               className={cn(
-                'absolute right-1 sm:right-2 md:right-6 z-40 w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer',
+                'absolute right-1 sm:right-2 md:right-4 z-40 w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center cursor-pointer',
                 'backdrop-blur-md transition-transform duration-150 ease-out hover:-translate-y-0.5 hover:scale-[1.03] active:translate-y-0.5 active:scale-[0.97]',
                 isDark
                   ? 'bg-[#0A121D]/92 border border-[#F8F0E5]/12 text-[#F8F0E5] shadow-[8px_8px_18px_rgba(0,0,0,0.5),-4px_-4px_10px_rgba(255,255,255,0.025),inset_1px_1px_0_rgba(255,255,255,0.06)]'
@@ -197,7 +177,7 @@ export const RoleCarousel: React.FC<RoleCarouselProps> = ({
       </div>
 
       {/* Pagination Dot Indicators */}
-      <div className="flex items-center gap-2 my-5">
+      <div className="flex items-center gap-1.5 sm:gap-2 my-2 sm:my-2.5">
         {fieldRoles.map((role, idx) => (
           <button
             key={role.id}
@@ -207,24 +187,24 @@ export const RoleCarousel: React.FC<RoleCarouselProps> = ({
             }}
             aria-label={`Go to ${role.title}`}
             className={cn(
-              'h-2 rounded-full transition-all duration-300 cursor-pointer',
+              'h-1.5 sm:h-2 rounded-full transition-all duration-300 cursor-pointer',
               idx === activeIndex
-                ? 'w-8 bg-primary'
-                : 'w-2 bg-foreground/20 hover:bg-foreground/40'
+                ? 'w-6 sm:w-8 bg-primary'
+                : 'w-1.5 sm:w-2 bg-foreground/20 hover:bg-foreground/40'
             )}
           />
         ))}
       </div>
 
       {/* Confirmation Control Banner */}
-      <div className="w-full max-w-xl flex flex-col items-center text-center mt-2">
+      <div className="w-full max-w-xl flex flex-col items-center text-center mt-1 sm:mt-1.5">
         {!roleConfirmed ? (
           <motion.button
             type="button"
             onClick={() => onConfirmRole(activeRole)}
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.98 }}
-            className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-foreground text-background font-mono text-xs font-semibold uppercase tracking-widest hover:opacity-90 transition-all flex items-center justify-center gap-3 shadow-lg group cursor-pointer"
+            className="w-full sm:w-auto px-6 sm:px-8 py-2.5 sm:py-3 rounded-xl bg-foreground text-background font-mono text-xs font-semibold uppercase tracking-widest hover:opacity-90 transition-all flex items-center justify-center gap-2.5 shadow-lg group cursor-pointer"
           >
             <span>CONFIRM ROLE: {activeRole.title} →</span>
             <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
@@ -233,7 +213,7 @@ export const RoleCarousel: React.FC<RoleCarouselProps> = ({
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="flex flex-col sm:flex-row items-center gap-4 px-6 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 backdrop-blur-sm"
+            className="flex flex-col sm:flex-row items-center gap-4 px-6 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 backdrop-blur-sm"
           >
             <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider">
               <CheckCircle2 className="w-4 h-4" />

@@ -47,15 +47,58 @@ export const interviewsApi = {
     const normalizedDiff = normalizeDifficulty(payload.difficulty);
     const normalizedType = payload.mode === 'resume' ? 'resume' : 'role';
 
-    console.log(`[INTERVIEWS] Requesting interview question generation for "${normalizedRole}" (${normalizedExp}, ${normalizedDiff})`);
+    console.log(`[INTERVIEWS] Requesting interview question generation for "${normalizedRole}" (${payload.experienceLevel || normalizedExp}, ${normalizedDiff}, focus: ${payload.focusArea || 'Comprehensive'})`);
+
+    let compactedResume = null;
+    if (payload.parsedResume) {
+      compactedResume = {
+        summary: payload.parsedResume.summary || undefined,
+        skills: payload.parsedResume.skills?.flatMap((s) => s.items).slice(0, 20) || [],
+        experience: payload.parsedResume.experience?.slice(0, 4).map((e) => ({
+          title: e.title,
+          company: e.company,
+          duration: e.duration,
+          highlights: e.highlights?.slice(0, 3) || (e.description ? [e.description.slice(0, 200)] : []),
+        })) || [],
+        projects: payload.parsedResume.projects?.slice(0, 3).map((p) => ({
+          name: p.name,
+          technologies: p.technologies?.slice(0, 8),
+          description: p.description?.slice(0, 250),
+        })) || [],
+      };
+    }
+
+    let compactedIntelligence = null;
+    if (payload.candidateIntelligence) {
+      compactedIntelligence = {
+        candidateName: payload.candidateIntelligence.keyInfo?.candidateName,
+        currentRecentRole: payload.candidateIntelligence.keyInfo?.currentRecentRole,
+        totalExperience: payload.candidateIntelligence.keyInfo?.totalExperience,
+        coreSkills: payload.candidateIntelligence.keyInfo?.coreSkills?.slice(0, 15) || [],
+        strongAreas: payload.candidateIntelligence.strongAreas?.slice(0, 5) || [],
+      };
+    }
 
     const { data, error } = await supabase.functions.invoke('generate-interview-questions', {
       body: {
         role: normalizedRole,
+        roleDescription: payload.roleDescription ? payload.roleDescription.slice(0, 300) : undefined,
+        rawExperienceLevel: payload.experienceLevel || 'Mid',
         experienceLevel: normalizedExp,
         difficulty: normalizedDiff,
         interviewType: normalizedType,
-        questionCount: 3,
+        mode: payload.mode || normalizedType,
+        focusArea: payload.focusArea || 'Comprehensive',
+        focusTopics: payload.focusTopics,
+        selectedField: payload.selectedField,
+        selectedRoleId: payload.selectedRoleId,
+        skills: payload.skills || [],
+        jobDescription: payload.jobDescription ? payload.jobDescription.slice(0, 4000) : undefined,
+        resumeId: payload.resumeId,
+        parsedResume: compactedResume,
+        candidateIntelligence: compactedIntelligence,
+        previousQuestions: payload.previousQuestions || [],
+        questionCount: 1,
         ...(payload.interviewId ? { interviewId: payload.interviewId } : {}),
       },
     });
@@ -201,13 +244,18 @@ export const interviewsApi = {
 
     const recovery = calculateSessionRecoveryState(interview.status, questions);
 
+    const storedReason =
+      typeof sessionStorage !== 'undefined'
+        ? (sessionStorage.getItem('ascend_termination_reason_' + interviewId) as TerminationReason | null)
+        : null;
+
     return {
       id: interview.id,
       userId: interview.user_id,
       roleTitle: interview.role,
       experienceLevel: interview.experience_level || 'mid',
       currentState: recovery.currentState,
-      terminationReason: interview.status === 'cancelled' ? 'USER_ENDED' : undefined,
+      terminationReason: storedReason || (interview.status === 'cancelled' ? 'USER_ENDED' : undefined),
       startedAt: interview.started_at,
       currentQuestionIndex: recovery.currentQuestionIndex,
       questions: recovery.mappedQuestions,
@@ -215,33 +263,72 @@ export const interviewsApi = {
   },
 
   /**
-   * Submits candidate response directly to public.interview_questions using column UPDATE permissions.
+   * Submits candidate response to the `submit-interview-turn` Edge Function for
+   * atomic persistence, live Gemini evaluation, and adaptive next-turn generation.
    */
-  submitAnswer: async (_interviewId: string, payload: SubmitAnswerPayload): Promise<void> => {
+  submitAnswer: async (
+    interviewId: string,
+    payload: SubmitAnswerPayload
+  ): Promise<import('@/types/interview').SubmitInterviewTurnResponse> => {
     const durationSec = Math.max(0, Math.floor(payload.durationSeconds || 0));
-    const timestamp = `${Math.floor(durationSec / 60)
-      .toString()
-      .padStart(2, '0')}:${(durationSec % 60).toString().padStart(2, '0')}`;
 
-    const { error } = await supabase
-      .from('interview_questions')
-      .update({
-        candidate_response: payload.transcriptText || null,
-        transcript_lines: [
-          {
-            speaker: 'candidate',
-            text: payload.transcriptText || '',
-            timestamp,
-            duration_seconds: durationSec,
-          },
-        ],
-      })
-      .eq('id', payload.questionId);
+    const { data, error } = await supabase.functions.invoke('submit-interview-turn', {
+      body: {
+        interviewId,
+        questionId: payload.questionId,
+        candidateResponse: payload.transcriptText,
+        durationSeconds: durationSec,
+      },
+    });
 
     if (error) {
-      console.error('[INTERVIEWS] Failed to persist candidate response:', error.message);
-      throw new Error(`Failed to submit response: ${error.message}`);
+      let serverErrorMessage = '';
+      let httpStatus = 0;
+
+      if (error && typeof error === 'object' && 'context' in error && error.context) {
+        try {
+          const res = error.context as Response;
+          httpStatus = res.status || 0;
+          const cloned = typeof res.clone === 'function' ? res.clone() : res;
+          const json = await cloned.json();
+          if (typeof json?.message === 'string' && json.message.trim()) {
+            serverErrorMessage = json.message.trim();
+          }
+        } catch {
+          try {
+            const res = error.context as Response;
+            httpStatus = res.status || 0;
+            const text = await res.text();
+            if (text.trim()) serverErrorMessage = text.trim();
+          } catch {
+            // Safely ignore parse failure
+          }
+        }
+      }
+
+      if (serverErrorMessage) {
+        throw new Error(serverErrorMessage);
+      }
+      if (httpStatus === 504 || httpStatus === 408) {
+        throw new Error('Answer evaluation timed out. Please retry submitting your response.');
+      }
+      if (httpStatus === 429 || httpStatus === 503) {
+        throw new Error('AI evaluator is temporarily busy. Your answer is saved — please retry.');
+      }
+      if (httpStatus === 401 || httpStatus === 403) {
+        throw new Error('Session authorization failed. Please refresh or sign in again.');
+      }
+
+      const fallbackMsg =
+        error instanceof Error ? error.message : 'Failed to evaluate answer. Please retry.';
+      throw new Error(fallbackMsg);
     }
+
+    if (!data || typeof data !== 'object' || !('evaluation' in data) || !('decision' in data)) {
+      throw new Error('Invalid response received from interview turn evaluator.');
+    }
+
+    return data as import('@/types/interview').SubmitInterviewTurnResponse;
   },
 
   /**
@@ -261,6 +348,14 @@ export const interviewsApi = {
     useKeepalive: boolean = false
   ): Promise<InterviewSession> => {
     void useKeepalive;
+    if (typeof sessionStorage !== 'undefined') {
+      try {
+        sessionStorage.setItem('ascend_termination_reason_' + interviewId, reason);
+      } catch {
+        // Safe ignore
+      }
+    }
+
     try {
       const { error } = await supabase.rpc('cancel_interview', {
         p_interview_id: interviewId,
@@ -328,4 +423,3 @@ export const interviewsApi = {
     throw new Error('Speech recognition token service is currently unreachable.');
   },
 };
-

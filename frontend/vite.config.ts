@@ -15,6 +15,8 @@ export default defineConfig({
           try {
             const urlObj = new URL(req.url || '', `http://${req.headers.host}`);
             const text = urlObj.searchParams.get('text') || urlObj.searchParams.get('q') || '';
+            const model = urlObj.searchParams.get('model') || 'aura-orpheus-en';
+
             if (!text.trim()) {
               res.statusCode = 400;
               res.setHeader('Content-Type', 'application/json');
@@ -22,58 +24,53 @@ export default defineConfig({
               return;
             }
 
-            // Split into sentences / phrase chunks <= 150 characters
-            const chunks: string[] = [];
-            let remaining = text.trim();
-            while (remaining.length > 0) {
-              if (remaining.length <= 150) {
-                chunks.push(remaining);
-                break;
-              }
-              let idx = remaining.lastIndexOf('.', 150);
-              if (idx === -1) idx = remaining.lastIndexOf('?', 150);
-              if (idx === -1) idx = remaining.lastIndexOf('!', 150);
-              if (idx === -1) idx = remaining.lastIndexOf(',', 150);
-              if (idx === -1) idx = remaining.lastIndexOf(' ', 150);
-              if (idx === -1) idx = 150;
-              chunks.push(remaining.substring(0, idx + 1).trim());
-              remaining = remaining.substring(idx + 1).trim();
-            }
-
-            const chunkPromises = chunks.filter(Boolean).map(async (chunk) => {
-              const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunk)}&tl=en&client=tw-ob`;
-              const ttsRes = await fetch(ttsUrl, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-              });
-              if (ttsRes.ok) {
-                const arrayBuffer = await ttsRes.arrayBuffer();
-                return Buffer.from(arrayBuffer);
-              }
-              return null;
-            });
-
-            const resolvedBuffers = await Promise.all(chunkPromises);
-            const buffers = resolvedBuffers.filter((b): b is Buffer => b !== null);
-
-            if (buffers.length === 0) {
-              res.statusCode = 502;
+            const deepgramApiKey = process.env.DEEPGRAM_API_KEY;
+            if (!deepgramApiKey) {
+              res.statusCode = 503;
               res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ error: 'Failed to fetch TTS audio chunks' }));
+              res.end(
+                JSON.stringify({
+                  error: 'DEEPGRAM_NOT_CONFIGURED',
+                  message: 'Local DEEPGRAM_API_KEY not configured. Falling back to Supabase Edge Function.',
+                })
+              );
               return;
             }
 
-            const combined = Buffer.concat(buffers);
+            const dgRes = await fetch(
+              `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(model)}&encoding=mp3`,
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Token ${deepgramApiKey}`,
+                  'Content-Type': 'text/plain',
+                },
+                body: text.trim(),
+                signal: AbortSignal.timeout(10000),
+              }
+            );
+
+            if (!dgRes.ok) {
+              res.statusCode = dgRes.status;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Deepgram synthesis failed', status: dgRes.status }));
+              return;
+            }
+
+            const arrayBuffer = await dgRes.arrayBuffer();
+            const buffer = Buffer.from(arrayBuffer);
+
             res.statusCode = 200;
             res.setHeader('Content-Type', 'audio/mpeg');
-            res.setHeader('Content-Length', combined.length.toString());
+            res.setHeader('Content-Length', buffer.length.toString());
             res.setHeader('Access-Control-Allow-Origin', '*');
             res.setHeader('Cache-Control', 'public, max-age=3600');
-            res.end(combined);
+            res.end(buffer);
           } catch (err: unknown) {
-            const errMsg = err instanceof Error ? err.message : (err as { message?: string })?.message;
+            const errMsg = err instanceof Error ? err.message : 'Internal TTS server error';
             res.statusCode = 500;
             res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: errMsg || 'Internal TTS server error' }));
+            res.end(JSON.stringify({ error: errMsg }));
           }
         });
       },

@@ -31,12 +31,12 @@ export interface FaceDetectionResult {
 export const FACE_GUIDANCE_MESSAGES: Record<FaceValidationState, string> = {
   INITIALIZING: 'Initializing face detection model...',
   CAMERA_UNAVAILABLE: 'Camera access is required to start the interview.',
-  NO_FACE: 'Make sure your face is visible in the camera.',
-  MULTIPLE_FACES: 'Only one person should be visible during the interview.',
+  NO_FACE: 'No face detected. Please position yourself in front of the camera.',
+  MULTIPLE_FACES: 'Multiple faces detected. Only the candidate should be visible.',
   FACE_TOO_SMALL: 'Move closer so your face is clearly visible.',
   FACE_OUT_OF_BOUNDS: 'Center your face in the camera.',
   VALIDATING: 'Hold position — verifying face presence...',
-  READY: "Face detected — you're ready.",
+  READY: 'Face verified. You can proceed.',
   ERROR: 'Face validation could not be initialized.',
 };
 
@@ -170,7 +170,12 @@ export function useFaceDetection({
   useEffect(() => {
     if (!enabled) return;
 
-    if (!stream || stream.getVideoTracks().length === 0 || stream.getVideoTracks()[0].readyState !== 'live') {
+    if (
+      !stream ||
+      stream.getVideoTracks().length === 0 ||
+      stream.getVideoTracks()[0].readyState !== 'live' ||
+      !stream.getVideoTracks()[0].enabled
+    ) {
       setFaceState('CAMERA_UNAVAILABLE');
       setFaceCount(0);
       consecutiveValidRef.current = 0;
@@ -221,30 +226,8 @@ export function useFaceDetection({
         } else if (count > 1) {
           rawState = 'MULTIPLE_FACES';
         } else {
-          const box = detections[0].boundingBox;
-          if (!box) {
-            rawState = 'NO_FACE';
-          } else {
-            const videoW = video.videoWidth || 640;
-            const videoH = video.videoHeight || 480;
-            const faceArea = box.width * box.height;
-            const videoArea = videoW * videoH;
-            const areaRatio = faceArea / videoArea;
-
-            // Margin check
-            const leftMargin = box.originX / videoW;
-            const rightMargin = (videoW - (box.originX + box.width)) / videoW;
-            const topMargin = box.originY / videoH;
-            const bottomMargin = (videoH - (box.originY + box.height)) / videoH;
-
-            if (areaRatio < 0.03) {
-              rawState = 'FACE_TOO_SMALL';
-            } else if (leftMargin < -0.05 || rightMargin < -0.05 || topMargin < -0.05 || bottomMargin < -0.05) {
-              rawState = 'FACE_OUT_OF_BOUNDS';
-            } else {
-              rawState = 'VALID';
-            }
-          }
+          // Exactly ONE face detected
+          rawState = 'VALID';
         }
 
         // Apply Stability Window

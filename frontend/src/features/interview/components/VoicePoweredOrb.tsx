@@ -160,26 +160,26 @@ const fragShader = /* glsl */ `
     vec3 glowColor;
     vec3 highlightColor = vec3(0.92, 0.98, 1.0); // Bright crystalline highlight
 
-    if (uState == 1.0) { // AI SPEAKING (Electric Cyan / Brilliant Sky Blue)
-      coreColor = vec3(0.06, 0.82, 0.98);
-      glowColor = vec3(0.18, 0.52, 0.98);
-    } else if (uState == 2.0) { // CANDIDATE SPEAKING (Emerald / Radiant Teal)
-      coreColor = vec3(0.08, 0.90, 0.68);
-      glowColor = vec3(0.05, 0.70, 0.85);
-    } else if (uState == 3.0) { // LISTENING (Calm Seafoam Cyan)
-      coreColor = vec3(0.12, 0.72, 0.80);
-      glowColor = vec3(0.08, 0.45, 0.65);
-    } else if (uState == 4.0) { // THINKING (Electric Violet / Amethyst)
-      coreColor = vec3(0.70, 0.26, 0.98);
-      glowColor = vec3(0.90, 0.38, 0.95);
-      highlightColor = vec3(1.0, 0.92, 0.98);
-    } else if (uState == 5.0) { // PAUSED (Warm Amber / Bronze)
-      coreColor = vec3(0.85, 0.55, 0.15);
-      glowColor = vec3(0.65, 0.35, 0.10);
-      highlightColor = vec3(1.0, 0.90, 0.70);
-    } else { // IDLE (Oceanic Deep Cyan / Slate Azure)
-      coreColor = vec3(0.10, 0.55, 0.75);
-      glowColor = vec3(0.08, 0.32, 0.55);
+    if (uState == 1.0) { // AI SPEAKING (Bright neutral white)
+      coreColor = vec3(0.93, 0.95, 0.98);
+      glowColor = vec3(0.55, 0.60, 0.68);
+    } else if (uState == 2.0) { // CANDIDATE SPEAKING (Soft silver)
+      coreColor = vec3(0.82, 0.85, 0.89);
+      glowColor = vec3(0.46, 0.50, 0.56);
+    } else if (uState == 3.0) { // LISTENING (Muted gray)
+      coreColor = vec3(0.70, 0.73, 0.77);
+      glowColor = vec3(0.36, 0.39, 0.44);
+    } else if (uState == 4.0) { // THINKING (Cool slate)
+      coreColor = vec3(0.64, 0.67, 0.73);
+      glowColor = vec3(0.40, 0.43, 0.50);
+      highlightColor = vec3(0.95, 0.96, 0.98);
+    } else if (uState == 5.0) { // PAUSED (Desaturated warm gray)
+      coreColor = vec3(0.74, 0.66, 0.52);
+      glowColor = vec3(0.50, 0.44, 0.34);
+      highlightColor = vec3(0.97, 0.94, 0.88);
+    } else { // IDLE (Dim graphite)
+      coreColor = vec3(0.46, 0.49, 0.53);
+      glowColor = vec3(0.26, 0.28, 0.31);
     }
 
     // Compose Color
@@ -360,14 +360,14 @@ export const VoicePoweredOrb: React.FC<VoicePoweredOrbProps> = ({
         className={cn(
           'absolute inset-0 rounded-full blur-xl transition-opacity duration-300 pointer-events-none',
           isSpeaking
-            ? 'bg-cyan-500/30 opacity-100 scale-110'
+            ? 'bg-white/15 opacity-100 scale-110'
             : isCandidateSpeaking
-            ? 'bg-emerald-500/30 opacity-100 scale-110'
+            ? 'bg-white/10 opacity-100 scale-110'
             : state === 'LISTENING'
-            ? 'bg-cyan-500/15 opacity-70'
+            ? 'bg-white/8 opacity-70'
             : state === 'EVALUATING' || state === 'thinking'
-            ? 'bg-purple-500/25 opacity-90'
-            : 'bg-cyan-500/10 opacity-40'
+            ? 'bg-white/10 opacity-90'
+            : 'bg-white/5 opacity-40'
         )}
       />
     </div>

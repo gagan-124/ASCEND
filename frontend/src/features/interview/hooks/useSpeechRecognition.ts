@@ -231,6 +231,15 @@ export interface SpeechCoordinatorOptions {
 /**
  * Authoritative production coordinator for SpeechRecognition instances and restart lifecycles.
  * Decoupled from React to enable 100% deterministic testability of all lifecycle & restart scenarios.
+ *
+ * NOTE ON BROWSER MICROPHONE SELECTION LIMITATION:
+ * The standard W3C Web Speech API (window.SpeechRecognition / window.webkitSpeechRecognition)
+ * does NOT accept an audio MediaStreamTrack or deviceId constraint parameter. In Chromium and
+ * Safari browsers, webkitSpeechRecognition always captures audio directly from the operating
+ * system's default input device. While ASCEND's device setup allows selecting an audio input
+ * device via navigator.mediaDevices.getUserMedia({ audio: { deviceId } }) for waveform visualizers
+ * and audio analysis, native browser SpeechRecognition cannot be redirected to a non-default
+ * device via JavaScript APIs.
  */
 export class SpeechRecognitionCoordinator {
   private processor: TranscriptProcessor;
@@ -240,7 +249,9 @@ export class SpeechRecognitionCoordinator {
   private isListening = false;
   private restartTimeout: ReturnType<typeof setTimeout> | null = null;
   private restartCount = 0;
-  private maxRestarts = 5;
+  private maxRestarts = 50;
+  private consecutiveErrorCount = 0;
+  private maxConsecutiveErrors = 5;
   private options: SpeechCoordinatorOptions;
 
   constructor(options: SpeechCoordinatorOptions = {}, processor?: TranscriptProcessor) {
@@ -266,6 +277,18 @@ export class SpeechRecognitionCoordinator {
 
   getIsIntentionalStop(): boolean {
     return this.isIntentionalStop;
+  }
+
+  getRestartCount(): number {
+    return this.restartCount;
+  }
+
+  getMaxRestarts(): number {
+    return this.maxRestarts;
+  }
+
+  getConsecutiveErrorCount(): number {
+    return this.consecutiveErrorCount;
   }
 
   updateOptions(options: Partial<SpeechCoordinatorOptions>): void {
@@ -294,6 +317,7 @@ export class SpeechRecognitionCoordinator {
     this.clearRestartTimer();
     this.isIntentionalStop = false;
     this.restartCount = 0;
+    this.consecutiveErrorCount = 0;
     this.spawnRecognitionInstance();
   }
 
@@ -341,12 +365,14 @@ export class SpeechRecognitionCoordinator {
           }
           return;
         }
-        this.restartCount = 0;
         this.isListening = true;
         this.options.onListeningChange?.(true);
       };
 
       recognition.onresult = (event: ISpeechRecognitionEvent) => {
+        // Successful speech reception resets error and restart counters
+        this.restartCount = 0;
+        this.consecutiveErrorCount = 0;
         const res = this.processor.processResults(event.results, token);
         if (res.hasChanges) {
           this.options.onTranscriptChange?.(res);
@@ -356,6 +382,7 @@ export class SpeechRecognitionCoordinator {
       recognition.onerror = (event: ISpeechRecognitionErrorEvent) => {
         const errType = event.error;
         if (errType === 'no-speech' || errType === 'aborted') {
+          // Normal silence pause or user-initiated abort, not an error
           return;
         }
         if (errType === 'not-allowed' || errType === 'service-not-allowed') {
@@ -365,6 +392,7 @@ export class SpeechRecognitionCoordinator {
           this.options.onError?.('Microphone speech recognition permission denied.');
           return;
         }
+        this.consecutiveErrorCount += 1;
         this.options.onError?.(`Speech recognition: ${errType}`);
       };
 
@@ -379,9 +407,18 @@ export class SpeechRecognitionCoordinator {
           return;
         }
 
-        // Unexpected termination / silence pause
+        // Unexpected termination / natural silence pause
         if (this.activeRecognition === recognition) {
           this.activeRecognition = null;
+        }
+
+        // Stop if repeated unrecoverable errors occurred
+        if (this.consecutiveErrorCount >= this.maxConsecutiveErrors) {
+          this.isIntentionalStop = true;
+          this.isListening = false;
+          this.options.onListeningChange?.(false);
+          this.options.onError?.('Speech recognition ended unexpectedly after repeated errors.');
+          return;
         }
 
         if (this.restartCount >= this.maxRestarts) {
@@ -392,7 +429,12 @@ export class SpeechRecognitionCoordinator {
           return;
         }
 
+        // Normal pause recovery or bounded retry
         this.restartCount += 1;
+        const delay = this.consecutiveErrorCount > 0
+          ? Math.min(1000, 100 * Math.pow(1.5, Math.min(this.consecutiveErrorCount, 8)))
+          : 50;
+
         this.clearRestartTimer();
         this.restartTimeout = setTimeout(() => {
           if (this.isIntentionalStop) return;
@@ -405,7 +447,7 @@ export class SpeechRecognitionCoordinator {
             const msg = err instanceof Error ? err.message : 'Restart failed';
             this.options.onError?.(`Speech recognition restart failed: ${msg}`);
           }
-        }, 50);
+        }, delay);
       };
 
       this.activeRecognition = recognition;

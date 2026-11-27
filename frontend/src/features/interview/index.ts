@@ -1,9 +1,14 @@
 export * from './hooks/useUserMedia';
 export * from './hooks/useAudioMeter';
 export * from './hooks/useVoiceSynthesizer';
+export * from './hooks/ttsProviders';
 export * from './hooks/useProctoring';
 export * from './hooks/useFaceDetection';
 export * from './hooks/useSpeechRecognition';
+export * from './utils/conversationalDialogue';
+export * from './utils/interviewStateMachine';
+export * from './utils/interviewIntentClassifier';
+export * from './utils/deviceProctoring';
 
 export * from './components/PreFlightDeviceCheck';
 export * from './components/HumanFace';
@@ -18,10 +23,10 @@ export * from './components/InterviewProgress';
 export * from './components/ProctoringManager';
 export * from './components/InterviewChatDrawer';
 export * from './components/TranscriptPanel';
-export * from './components/ChatNotesPanel';
+export * from './components/ConversationPanel';
 export * from './components/InterviewTopBar';
 export * from './components/InterviewBottomControls';
 export * from './components/ProctoringFooter';
 export * from './components/InterviewInitOverlay';
 export * from './utils/answerSubmission';
-
+export * from './utils/keyboardTermination';

@@ -213,7 +213,7 @@ export function useUserMedia() {
   }, []);
 
   const requestMedia = useCallback(
-    async (cameraId?: string, micId?: string) => {
+    async (cameraId?: string, micId?: string, enableVideo: boolean = true) => {
       if (!isMountedRef.current) return;
 
       // Clean up previous active hardware tracks without clearing React state immediately
@@ -259,6 +259,14 @@ export function useUserMedia() {
         let cameraErr: string | null = null;
         let micErr: string | null = null;
 
+        if (!enableVideo) {
+          try {
+            stream = await executeBoundedGetUserMedia({ audio: audioConstraints });
+          } catch (aErr: unknown) {
+            micErr = formatMediaError(aErr, 'microphone');
+            throw aErr;
+          }
+        } else {
         // 1. Attempt combined acquisition first
         try {
           stream = await executeBoundedGetUserMedia({
@@ -337,6 +345,7 @@ export function useUserMedia() {
             }
           }
         }
+        }
 
         // CRITICAL GUARD: Stop tracks immediately if unmounted, cancelled, or superseded during await
         if (!isMountedRef.current || isCancelledRef.current || currentRequestId !== requestIdRef.current) {
@@ -402,7 +411,7 @@ export function useUserMedia() {
           cameraGranted: hasVideo,
           micGranted: hasAudio,
           isMicHardwareMuted: audioTrack ? audioTrack.muted : false,
-          cameraError: hasVideo ? null : (cameraErr || 'No camera video track detected.'),
+          cameraError: hasVideo ? null : (cameraErr || null),
           micError: hasAudio ? null : (micErr || 'No microphone audio track detected.'),
           isLoading: false,
           selectedCameraId: videoTrack?.getSettings()?.deviceId || cameraId || '',

@@ -70,7 +70,7 @@ export function InterviewSetupPage() {
     candidateIntelligence?: CandidateIntelligence;
     jobDescription: string;
     experienceLevel: 'Entry' | 'Mid' | 'Senior' | 'Lead';
-    focusArea: 'Comprehensive' | 'Technical' | 'Behavioral';
+    focusArea: 'Comprehensive' | 'Technical' | 'Behavioral' | 'System Design';
     selectedRoleTitle?: string;
   }) => {
     setSetupConfig({

@@ -48,10 +48,11 @@ export const DifficultySection: React.FC<DifficultySectionProps> = ({
     'Lead',
   ];
 
-  const focusAreas: Array<'Comprehensive' | 'Technical' | 'Behavioral'> = [
+  const focusAreas: Array<'Comprehensive' | 'Technical' | 'Behavioral' | 'System Design'> = [
     'Comprehensive',
     'Technical',
     'Behavioral',
+    'System Design',
   ];
 
   const activeDifficulty = setupConfig.difficulty || 'Medium';

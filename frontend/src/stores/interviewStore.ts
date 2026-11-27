@@ -11,7 +11,7 @@ export interface InterviewSetupConfig {
   roleConfirmed?: boolean;
   difficulty?: 'Easy' | 'Medium' | 'Hard';
   experienceLevel: 'Entry' | 'Mid' | 'Senior' | 'Lead';
-  focusArea: 'Comprehensive' | 'Technical' | 'Behavioral';
+  focusArea: 'Comprehensive' | 'Technical' | 'Behavioral' | 'System Design';
   resumeFileName: string | null;
   resumeId: string | null;
   parsedResume?: ParsedResume | null;
@@ -29,6 +29,8 @@ interface InterviewSessionState {
   setSession: (id: string, questions: Question[], startIndex?: number) => void;
   setState: (state: InterviewState) => void;
   nextQuestion: () => void;
+  appendOrAdvanceQuestion: (nextQuestion: Question) => void;
+  setQuestionAnswer: (questionId: string, answer: string) => void;
   resetSession: () => void;
 }
 
@@ -79,6 +81,24 @@ export const useInterviewStore = create<InterviewSessionState>((set) => ({
   },
   setState: (currentState) => set({ currentState }),
   nextQuestion: () => set((state) => ({ currentQuestionIndex: Math.min(state.currentQuestionIndex + 1, state.questions.length - 1) })),
+  appendOrAdvanceQuestion: (nextQ) =>
+    set((state) => {
+      const existingIdx = state.questions.findIndex((q) => q.id === nextQ.id);
+      if (existingIdx !== -1) {
+        return { currentQuestionIndex: existingIdx };
+      }
+      const updated = [...state.questions, nextQ];
+      return {
+        questions: updated,
+        currentQuestionIndex: updated.length - 1,
+      };
+    }),
+  setQuestionAnswer: (questionId, answer) =>
+    set((state) => ({
+      questions: state.questions.map((q) =>
+        q.id === questionId ? { ...q, candidateResponse: answer } : q
+      ),
+    })),
   resetSession: () => {
     try {
       sessionStorage.removeItem(SESSION_STORAGE_KEY);

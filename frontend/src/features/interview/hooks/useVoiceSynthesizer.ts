@@ -1,4 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { createConfiguredTTSProvider } from './ttsProviders/index.ts';
+import type { ITTSProvider } from './ttsProviders/types.ts';
+import { selectBestConversationalVoice } from '../utils/conversationalDialogue.ts';
 
 export type TTSStatus = 'idle' | 'preparing' | 'playing';
 
@@ -71,9 +74,7 @@ export class TTSLifecycleManager {
   }
 }
 
-export interface ITTSProvider {
-  synthesizeSpeech(text: string, audioCtx: AudioContext, signal?: AbortSignal): Promise<AudioBuffer>;
-}
+export type { ITTSProvider } from './ttsProviders/types.ts';
 
 export const DIAGNOSTIC_SENTENCE = "Hello, welcome to your ASCEND interview. Let's begin.";
 
@@ -85,12 +86,21 @@ export const DIAGNOSTIC_SENTENCE = "Hello, welcome to your ASCEND interview. Let
 export const DEFAULT_TTS_TIMEOUT_MS = 8000;
 
 /**
- * Natural conversational speech rate for AI interviewer (Ira).
- * Calibrated to 1.05 for natural, responsive pacing and clear comprehension without awkward delays.
+ * Natural conversational speech rate for AI interviewer (Ira) Web Speech fallback.
+ * Calibrated to 1.05 for natural, responsive pacing in browser speech synthesis.
  */
 export const DEFAULT_SPEECH_RATE = 1.05;
 
+/**
+ * AudioBuffer playback rate for Web Audio API source nodes.
+ * Kept strictly at 1.0 to avoid resampling pitch shift on neural cloud models.
+ */
+export const DEFAULT_AUDIO_PLAYBACK_RATE = 1.0;
+
 export class AscendRealTTSProvider implements ITTSProvider {
+  readonly id = 'ascend-middleware';
+  readonly name = 'ASCEND Dev Middleware';
+
   async synthesizeSpeech(
     requestedText: string,
     audioCtx: AudioContext,
@@ -237,7 +247,7 @@ export class UtteranceLifecycleManager {
   }
 }
 
-const defaultTTSProvider = new AscendRealTTSProvider();
+const defaultTTSProvider = createConfiguredTTSProvider();
 
 export interface VoiceSynthesizerOptions {
   synthesisTimeoutMs?: number;
@@ -254,6 +264,7 @@ export function useVoiceSynthesizer(
   const [isPreparing, setIsPreparing] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [activeProvider, setActiveProvider] = useState<string>(() => ttsProvider.id || 'aura');
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -407,6 +418,8 @@ export function useVoiceSynthesizer(
           return;
         }
 
+        setActiveProvider(ttsProvider.id || 'aura');
+
         // 2. Setup AnalyserNode
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
@@ -416,7 +429,7 @@ export function useVoiceSynthesizer(
         // 3. Setup AudioBufferSourceNode
         const source = audioCtx.createBufferSource();
         source.buffer = audioBuffer;
-        source.playbackRate.value = DEFAULT_SPEECH_RATE;
+        source.playbackRate.value = DEFAULT_AUDIO_PLAYBACK_RATE;
         currentSourceRef.current = source;
 
         // 4. Wire Audio Pipeline: source -> analyser -> destination
@@ -455,9 +468,13 @@ export function useVoiceSynthesizer(
 
         source.start(0);
         updateAudioMeter();
-        console.log('[ASCEND TTS] AudioBufferSourceNode started successfully.');
+        console.log(`[ASCEND TTS] AudioBufferSourceNode started successfully via provider: ${ttsProvider.id || 'aura'}`);
       } catch (err) {
-        console.warn('[ASCEND TTS] AudioBuffer synthesis unavailable or timed out, using Web Speech API fallback:', err);
+        setActiveProvider('browser-fallback');
+        console.warn(
+          `[ASCEND TTS] Primary TTS provider (${ttsProvider.id || 'aura'}) unavailable, using observable Web Speech API fallback:`,
+          err
+        );
         if (manager.getSpeakToken() !== token) return;
 
         if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -467,24 +484,10 @@ export function useVoiceSynthesizer(
             utterance.rate = DEFAULT_SPEECH_RATE;
             utterance.pitch = 1.0;
 
-            // Prioritize clear, natural English voices when available in the browser
+            // Prioritize clear, natural English voices and explicitly avoid robotic desktop SAPI voices
             try {
               const availableVoices = window.speechSynthesis.getVoices();
-              const naturalVoice =
-                availableVoices.find(
-                  (v) =>
-                    v.lang.startsWith('en') &&
-                    (v.name.includes('Natural') ||
-                      v.name.includes('Google') ||
-                      v.name.includes('Neural') ||
-                      v.name.includes('Samantha') ||
-                      v.name.includes('Ava') ||
-                      v.name.includes('Jenny') ||
-                      v.name.includes('Guy'))
-                ) ||
-                availableVoices.find((v) => v.lang === 'en-US' || v.lang === 'en-GB') ||
-                null;
-
+              const naturalVoice = selectBestConversationalVoice(availableVoices);
               if (naturalVoice) {
                 utterance.voice = naturalVoice;
               }
@@ -556,6 +559,7 @@ export function useVoiceSynthesizer(
     isPreparing,
     isBusy,
     audioLevel,
+    activeProvider,
     resumeAudioContext,
   };
 }
